@@ -1,7 +1,7 @@
 from django.shortcuts import render
 from django.http import HttpResponseRedirect
 # <HINT> Import any new Models here
-from .models import Course, Enrollment
+from .models import Course, Enrollment, Question, Choice, Submission
 from django.contrib.auth.models import User
 from django.shortcuts import get_object_or_404, render, redirect
 from django.urls import reverse
@@ -134,3 +134,81 @@ def extract_answers(request):
 
 
 
+
+
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
+
+
+@login_required(login_url="/onlinecourse/login/")
+@require_POST
+def submit(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    enrollment = get_object_or_404(
+        Enrollment, user=request.user, course=course
+    )
+    submission = Submission.objects.create(enrollment=enrollment)
+
+    selected_ids = extract_answers(request)
+    selected_choices = Choice.objects.filter(
+        id__in=selected_ids, question__course=course
+    )
+    submission.choices.set(selected_choices)
+
+    return redirect(
+        "onlinecourse:show_exam_result",
+        course_id=course.id,
+        submission_id=submission.id
+    )
+
+
+@login_required(login_url="/onlinecourse/login/")
+def show_exam_result(request, course_id, submission_id):
+    course = get_object_or_404(Course, pk=course_id)
+    submission = get_object_or_404(
+        Submission,
+        pk=submission_id,
+        enrollment__course=course,
+        enrollment__user=request.user
+    )
+
+    selected_ids = list(
+        submission.choices.values_list("id", flat=True)
+    )
+
+    total_score = 0
+    total_possible = 0
+    results = []
+
+    for question in course.question_set.all():
+        total_possible += question.grade
+        correct = question.is_get_score(selected_ids)
+
+        if correct:
+            total_score += question.grade
+
+        results.append({
+            "question": question,
+            "correct": correct,
+            "choices": question.choice_set.all(),
+        })
+
+    grade = round(
+        total_score * 100 / total_possible, 2
+    ) if total_possible else 0
+
+    context = {
+        "course": course,
+        "grade": grade,
+        "total_score": total_score,
+        "total_possible": total_possible,
+        "passed": grade >= 80,
+        "selected_ids": selected_ids,
+        "results": results,
+    }
+
+    return render(
+        request,
+        "onlinecourse/exam_result_bootstrap.html",
+        context
+    )
